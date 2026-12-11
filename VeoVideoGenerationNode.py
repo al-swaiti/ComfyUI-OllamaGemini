@@ -222,7 +222,7 @@ class VeoVideoGenerator:
         print(f"{'='*60}\n")
         
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
             
             # Build config
             config_kwargs = {
@@ -460,7 +460,7 @@ class VeoVideoGeneratorAdvanced:
         print(f"{'='*60}\n")
         
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
             
             # Build config
             config_kwargs = {
@@ -770,7 +770,7 @@ class VeoVideoExtend:
         print(f"{'='*60}\n")
         
         try:
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
             
             # Create video object using the original video URI directly
             # No upload needed - we use the original Gemini file URI

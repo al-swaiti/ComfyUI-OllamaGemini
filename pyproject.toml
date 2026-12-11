@@ -4,7 +4,7 @@ description = "ComfyUI extension for Ollama, Gemini, OpenAI, Claude, Qwen, Veo 3
 version = "3.0.0"
 license = { file = "LICENSE" }
 dependencies = [
-    "google-genai>=1.50.0",
+    "google-genai>=3.8.0",
     "requests>=2.31.0",
     "openai>=1.3.0",
     "anthropic>=0.8.0",
