@@ -37,8 +37,7 @@ class GeminiImageGenerator:
     @classmethod
     def INPUT_TYPES(cls):
         image_models = get_gemini_image_models()
-        # Set Nano Banana Pro (gemini-3-pro-image-preview) as default for professional quality
-        default_model = "gemini-3-pro-image-preview" if "gemini-3-pro-image-preview" in image_models else "gemini-2.5-flash-image-preview" if "gemini-2.5-flash-image-preview" in image_models else image_models[0] if image_models else ""
+        default_model = "gemini-nano-banana-3" if "gemini-nano-banana-3" in image_models else image_models[0] if image_models else ""
 
         return {
             "required": {
@@ -46,8 +45,8 @@ class GeminiImageGenerator:
                 "model": (image_models, {"default": default_model}),
                 # All 10 supported aspect ratios from Gemini API
                 # Square: 1:1 | Landscape: 3:2, 4:3, 5:4, 16:9, 21:9 | Portrait: 2:3, 3:4, 4:5, 9:16
-                "aspect_ratio": (["Auto", "Match Input", "1:1", "3:2", "4:3", "5:4", "16:9", "21:9", "2:3", "3:4", "4:5", "9:16"], {"default": "Auto"}),
-                "image_size": (["1K", "2K", "4K"], {"default": "1K"}),
+                "aspect_ratio": (["Auto", "Match Input", "1:1", "3:2", "4:3", "5:4", "16:9", "21:9", "2:3", "3:4", "4:5", "9:16", "1:4", "4:1", "1:8", "8:1"], {"default": "Auto"}),
+                "image_size": (["512", "1K", "2K", "4K", "8K"], {"default": "1K"}),
                 "file_prefix": ("STRING", {"default": "gemini_image"}),
                 "enable_google_search": ("BOOLEAN", {"default": False}),
                 "show_thinking": ("BOOLEAN", {"default": False}),  # Show thought process in output (Gemini 3 Pro only)
@@ -71,11 +70,16 @@ class GeminiImageGenerator:
                 "image12": ("IMAGE",),
                 "image13": ("IMAGE",),
                 "image14": ("IMAGE",),
+                # New widgets go last: saved workflows store widget values by position.
+                "thinking_level": (["Default", "MINIMAL", "MEDIUM", "HIGH"], {"default": "Default", "tooltip": "Set a level to also return thoughts when show_thinking is on"}),
+                "background": (["Default", "TRANSPARENT", "OPAQUE"], {"default": "Default"}),
+                "task": (["None", "UPSCALE", "SVG_LAYERING"], {"default": "None"}),
+                "custom_size": ("STRING", {"default": "", "placeholder": "WIDTHxHEIGHT, e.g. 1024x512 (overrides image_size and aspect_ratio)"}),
             }
         }
 
-    RETURN_TYPES = ("IMAGE", "STRING")
-    RETURN_NAMES = ("image", "response_text")
+    RETURN_TYPES = ("IMAGE", "STRING", "MASK")
+    RETURN_NAMES = ("image", "response_text", "mask")
     FUNCTION = "generate_image"
     CATEGORY = "AI API/Gemini"
 
@@ -106,29 +110,40 @@ Tips:
     """
 
     GEMINI_MODEL_CONFIGS = {
+        "nano-banana": {
+            "response_modalities": ["TEXT", "IMAGE"],
+            "support_image_size": True,
+            "max_reference_images": 14,
+            "support_google_search": True,
+            "support_thinking": True,
+        },
         "gemini-3": {
             "response_modalities": ["TEXT", "IMAGE"],
             "support_image_size": True,
             "max_reference_images": 14,
             "support_google_search": True,
+            "support_thinking": True,
         },
         "gemini-2.5": {
             "response_modalities": ["IMAGE"],
             "support_image_size": False,
             "max_reference_images": 3,
             "support_google_search": False,
+            "support_thinking": False,
         },
         "gemini-2.0": {
             "response_modalities": ["IMAGE"],
             "support_image_size": False,
             "max_reference_images": 3,
             "support_google_search": False,
+            "support_thinking": False,
         },
         "default": {
             "response_modalities": ["IMAGE"],
             "support_image_size": False,
             "max_reference_images": 1,
             "support_google_search": False,
+            "support_thinking": False,
         }
     }
 
@@ -183,17 +198,17 @@ Tips:
         # Create black RGB image with shape [batch, height, width, channels]
         return torch.zeros((1, height, width, 3), dtype=torch.float32)
 
-    def generate_image(self, prompt, model, aspect_ratio, image_size, file_prefix, enable_google_search=False, show_thinking=False, image_only=False, seed=0, number_of_images=1, negative_prompt=None, image1=None, image2=None, image3=None, image4=None, image5=None, image6=None, image7=None, image8=None, image9=None, image10=None, image11=None, image12=None, image13=None, image14=None, **kwargs):
+    def generate_image(self, prompt, model, aspect_ratio, image_size, file_prefix, enable_google_search=False, show_thinking=False, image_only=False, seed=0, number_of_images=1, negative_prompt=None, image1=None, image2=None, image3=None, image4=None, image5=None, image6=None, image7=None, image8=None, image9=None, image10=None, image11=None, image12=None, image13=None, image14=None, thinking_level="Default", background="Default", task="None", custom_size="", **kwargs):
         api_key = self.get_gemini_api_key()
         if not api_key:
-            return (self.create_empty_image(), "Error: Gemini API key is missing or invalid")
+            return (self.create_empty_image(), "Error: Gemini API key is missing or invalid", torch.zeros((1, 512, 512)))
 
         try:
             full_prompt = prompt
             if negative_prompt:
                 full_prompt += f" (Negative prompt: {negative_prompt})"
 
-            client = genai.Client(api_key=api_key)
+            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 
             # Handle 'Match Input' aspect ratio - detect from first input image
             effective_aspect_ratio = aspect_ratio
@@ -259,7 +274,7 @@ Tips:
                 )
 
                 if not response.generated_images:
-                    return (self.create_empty_image(), "Error: The API did not return any images.")
+                    return (self.create_empty_image(), "Error: The API did not return any images.", torch.zeros((1, 512, 512)))
 
                 # Process all generated images
                 image_tensors = []
@@ -273,12 +288,12 @@ Tips:
                     image_tensors.append(image_tensor)
 
                 if not image_tensors:
-                    return (self.create_empty_image(), "Error: Failed to process generated images.")
+                    return (self.create_empty_image(), "Error: Failed to process generated images.", torch.zeros((1, 512, 512)))
 
                 # Concatenate into a batch [B, H, W, C]
                 final_tensor = torch.cat(image_tensors, dim=0)
                 response_text = f"Successfully generated {len(image_tensors)} images with {model}."
-                return (final_tensor, response_text)
+                return (final_tensor, response_text, torch.zeros(final_tensor.shape[:3]))
 
             # Case 2: Use the 'generate_content' method via the client for Gemini models.
             else:
@@ -296,7 +311,9 @@ Tips:
                     print(f"Warning: Model {model} supports up to {max_refs} images. Using first {max_refs}.")
                     provided_images = provided_images[:max_refs]
 
-                contents = [full_prompt]
+                if task == "UPSCALE" and not provided_images:
+                    return (self.create_empty_image(), "Error: UPSCALE needs an input image (image1).", torch.zeros((1, 512, 512)))
+                contents = [] if task == "UPSCALE" else [full_prompt]
                 if provided_images:
                     for img in provided_images:
                         contents.append(tensor_to_pil_image(img))
@@ -308,6 +325,13 @@ Tips:
                     image_config_args["aspect_ratio"] = effective_aspect_ratio
                 if model_config["support_image_size"]:
                     image_config_args["image_size"] = image_size
+                if custom_size.strip():
+                    image_config_args["image_size"] = custom_size.strip()
+                    image_config_args.pop("aspect_ratio", None)
+                if background != "Default":
+                    image_config_args["background"] = background
+                if task != "None":
+                    image_config_args["task"] = task
 
                 # Build dynamic config_params
                 # Use image_only to control response modalities
@@ -322,6 +346,14 @@ Tips:
                     "image_config": types.ImageConfig(**image_config_args),
                     "seed": seed,
                 }
+                thinking_args = {}
+                if thinking_level != "Default":
+                    thinking_args["thinking_level"] = thinking_level
+                # Saved workflows with shifted widget layouts arrive with show_thinking coerced to True; gating on the new widget keeps them unchanged.
+                if show_thinking and thinking_level != "Default" and model_config["support_thinking"]:
+                    thinking_args["include_thoughts"] = True
+                if thinking_args:
+                    config_params["thinking_config"] = types.ThinkingConfig(**thinking_args)
 
                 # Add Google Search grounding if enabled and supported
                 if enable_google_search:
@@ -338,7 +370,9 @@ Tips:
 
                 # Loop for number_of_images
                 image_tensors = []
+                mask_tensors = []
                 response_texts = []
+                errors = []
                 
                 for i in range(number_of_images):
                     print(f"Generating image {i+1}/{number_of_images}...")
@@ -355,23 +389,16 @@ Tips:
 
                         # Add robust checks for the response object
                         if not response.candidates:
-                            try:
-                                error_info = response.prompt_feedback
-                                print(f"Error: Prompt was blocked. Feedback: {error_info}")
-                                continue
-                            except (AttributeError, IndexError):
-                                print("Error: The API did not return any candidates.")
-                                continue
+                            raise RuntimeError(f"Prompt was blocked. Feedback: {getattr(response, 'prompt_feedback', None)}")
 
                         candidate = response.candidates[0]
                         if not candidate.content or not candidate.content.parts:
-                            print("Error: The API response did not contain any image data.")
-                            continue
+                            raise RuntimeError(f"The API response did not contain any image data (finish_reason: {getattr(candidate, 'finish_reason', None)}).")
 
-                        image_parts = [part for part in candidate.content.parts if part.inline_data]
+                        image_parts = [part for part in candidate.content.parts if part.inline_data and not getattr(part, 'thought', False)]
                         
                         # Extract thinking process if show_thinking is enabled (Gemini 3 Pro only)
-                        if show_thinking and "gemini-3" in model:
+                        if show_thinking:
                             thought_texts = []
                             for part in candidate.content.parts:
                                 if hasattr(part, 'thought') and part.thought:
@@ -381,24 +408,38 @@ Tips:
                                 response_texts.append(f"=== Thinking Process ===\n" + "\n".join(thought_texts))
                                 print(f"🧠 Captured {len(thought_texts)} thought(s) from model")
                         
+                        svg_parts = [part for part in image_parts if part.inline_data.mime_type == "image/svg+xml"]
+                        for part in svg_parts:
+                            folder, name, counter, _, _ = folder_paths.get_save_image_path(file_prefix, folder_paths.get_output_directory())
+                            svg_path = os.path.join(folder, f"{name}_{counter:05}_.svg")
+                            with open(svg_path, "wb") as f:
+                                f.write(part.inline_data.data)
+                            response_texts.append(f"Saved SVG: {svg_path}")
+                        image_parts = [part for part in image_parts if part not in svg_parts]
+
                         if not image_parts:
+                            if svg_parts:
+                                continue
                             text_parts = [part.text for part in candidate.content.parts if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False)]
-                            if text_parts:
-                                print(f"API Error: {text_parts[0]}")
-                            else:
-                                print("Error: The API response did not contain an image.")
-                            continue
+                            raise RuntimeError(text_parts[0] if text_parts else "The API response did not contain an image.")
 
                         image_bytes = image_parts[0].inline_data.data
                         
                         # Process the resulting image bytes
                         pil_image = Image.open(io.BytesIO(image_bytes))
+                        pil_image.load()
+                        if pil_image.mode in ('RGBA', 'LA') or 'transparency' in pil_image.info:
+                            alpha = np.array(pil_image.convert('RGBA').getchannel('A')).astype(np.float32) / 255.0
+                            mask_tensor = 1.0 - torch.from_numpy(alpha)[None,]
+                        else:
+                            mask_tensor = torch.zeros((1, pil_image.height, pil_image.width))
                         if pil_image.mode != 'RGB':
                             pil_image = pil_image.convert('RGB')
 
                         image_np = np.array(pil_image).astype(np.float32) / 255.0
                         image_tensor = torch.from_numpy(image_np)[None,]
                         image_tensors.append(image_tensor)
+                        mask_tensors.append(mask_tensor)
                         
                         # Check for grounding metadata
                         if hasattr(response, 'candidates') and response.candidates:
@@ -406,32 +447,37 @@ Tips:
                             if hasattr(candidate, 'grounding_metadata') and candidate.grounding_metadata:
                                 gm = candidate.grounding_metadata
                                 if hasattr(gm, 'grounding_chunks') and gm.grounding_chunks:
-                                    sources = [chunk.web.title if hasattr(chunk, 'web') and chunk.web else 'Unknown' for chunk in gm.grounding_chunks[:3]]
+                                    sources = [(chunk.web.title if hasattr(chunk, 'web') and chunk.web else None) or 'Unknown' for chunk in gm.grounding_chunks[:3]]
                                     response_texts.append(f"Image {i+1}: Sources: {', '.join(sources)}")
 
                     except Exception as e:
                         print(f"Error generating image {i+1}: {str(e)}")
+                        errors.append(str(e))
                         continue
 
                 if not image_tensors:
-                    return (self.create_empty_image(), "Error: Failed to generate any images.")
+                    if response_texts and not errors:
+                        return (self.create_empty_image(), " | ".join(response_texts), torch.zeros((1, 512, 512)))
+                    return (self.create_empty_image(), "Error: Failed to generate any images. " + " | ".join(errors), torch.zeros((1, 512, 512)))
 
                 # Concatenate into a batch [B, H, W, C]
                 final_tensor = torch.cat(image_tensors, dim=0)
                 
                 final_response_text = "Images generated successfully."
+                if errors:
+                    final_response_text += f" {len(errors)} of {number_of_images} failed: " + " | ".join(errors)
                 if response_texts:
                     final_response_text += " " + " | ".join(response_texts)
                 
                 print(f"Final tensor shape: {final_tensor.shape}")
-                return (final_tensor, final_response_text)
+                return (final_tensor, final_response_text, torch.cat(mask_tensors, dim=0))
 
         except Exception as e:
             error_message = f"Error generating image with {model}: {str(e)}"
             print(error_message)
             import traceback
             traceback.print_exc()
-            return (self.create_empty_image(), error_message)
+            return (self.create_empty_image(), error_message, torch.zeros((1, 512, 512)))
 
 # Register this node with ComfyUI
 NODE_CLASS_MAPPINGS = {

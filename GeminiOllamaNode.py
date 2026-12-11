@@ -1133,7 +1133,7 @@ class GeminiLLMAPI:
 
         try:
             # Create client with api_key (new google.genai API)
-            client = genai.Client(api_key=self.gemini_api_key)
+            client = genai.Client(api_key=self.gemini_api_key, http_options={"api_version": "v1beta"})
             
             generation_config = {"temperature": 0.7, "top_p": 0.8, "top_k": 40}
             modified_prompt = apply_prompt_template(prompt, prompt_structure)
